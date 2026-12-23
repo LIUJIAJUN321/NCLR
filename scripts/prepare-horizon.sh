@@ -28,6 +28,13 @@ apply_horizon_patch() {
     (cd "$HORIZON_DIR" && GIT_CEILING_DIRECTORIES="$(dirname "$HORIZON_DIR")" git apply "$@")
 }
 
+# Restore previous overlay contexts for the existing patch checks.
+caption_patch="$ROOT/patches/native-caption.patch"
+if apply_horizon_patch --reverse --check "$caption_patch" 2>/dev/null; then
+    apply_horizon_patch --reverse "$caption_patch"
+    trap 'apply_horizon_patch "$caption_patch"' EXIT
+fi
+
 # The port crate plus the four crates it depends on.
 rm -rf "$HORIZON_DIR/crates/horizon-ios"
 cp -R "$ROOT/port/horizon-ios" "$HORIZON_DIR/crates/horizon-ios"
@@ -633,4 +640,6 @@ rm -rf "$CONTROLIFY_ASSETS"
 mkdir -p "$CONTROLIFY_ASSETS"
 cp -R "$ROOT/assets/controlify/controller" "$ROOT/assets/controlify/ui" "$CONTROLIFY_ASSETS/"
 
+trap - EXIT
+apply_horizon_patch "$caption_patch"
 echo "prepared $HORIZON_DIR at $PIN"

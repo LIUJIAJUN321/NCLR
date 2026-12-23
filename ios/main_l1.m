@@ -107,6 +107,73 @@ extern void horizon_ios_set_virtual_mouse_mode(int enabled);
 
 static BOOL NCLRPointerLockWanted = NO;
 static BOOL NCLRHardwareGameActive = NO;
+static UIVisualEffectView *captionGlass;
+static UILabel *captionText;
+static NSTimer *captionExpiry;
+static void clearCaption(void) {
+    [captionExpiry invalidate];
+    captionExpiry = nil;
+    [captionGlass removeFromSuperview];
+    captionGlass = nil;
+    captionText = nil;
+}
+
+// winit renders on the main thread. Other threads keep their in-game HUD.
+int32_t nclr_caption(const uint8_t *a, size_t na, const uint8_t *b, size_t nb,
+                     float x, float y, float scale) {
+#if __IPHONE_OS_VERSION_MAX_ALLOWED >= 260000
+    if (@available(iOS 26.0, *)) {
+        if (!NSThread.isMainThread || !NCLRHardwareGameActive) return 0;
+        UIView *game = nil;
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (scene.activationState != UISceneActivationStateForegroundActive ||
+                ![scene isKindOfClass:UIWindowScene.class]) continue;
+            for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+                if (!window.hidden && [NSStringFromClass(window.class) containsString:@"Winit"])
+                    game = window.rootViewController.view;
+            }
+        }
+        CGRect safe = game.safeAreaLayoutGuide.layoutFrame;
+        if (!game || safe.size.width < 100 || safe.size.height < 100) return 0;
+        NSString *title = [[NSString alloc] initWithBytes:a length:na encoding:NSUTF8StringEncoding];
+        NSString *sub = [[NSString alloc] initWithBytes:b length:nb encoding:NSUTF8StringEncoding];
+        if (!title.length || !sub) return 0;
+        if (captionGlass.superview != game) {
+            clearCaption();
+            captionGlass = [[UIVisualEffectView alloc] initWithEffect:
+                [[UIGlassEffect alloc] initWithStyle:UIGlassEffectStyleRegular]];
+            captionGlass.userInteractionEnabled = NO;
+            captionText = [UILabel new];
+            captionText.numberOfLines = 3;
+            captionText.textAlignment = NSTextAlignmentCenter;
+            captionText.textColor = UIColor.labelColor;
+            [captionGlass.contentView addSubview:captionText];
+            [game addSubview:captionGlass];
+            captionExpiry = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:NO
+                block:^(NSTimer *timer) { clearCaption(); }];
+        }
+        captionExpiry.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.25];
+        NSString *line = sub.length ? [NSString stringWithFormat:@"%@\n%@", title, sub] : title;
+        CGFloat pt = MAX(13, 19 * scale);
+        if (![captionText.text isEqualToString:line] || captionText.font.pointSize != pt) {
+            captionText.font = [UIFont systemFontOfSize:pt weight:UIFontWeightSemibold];
+            [UIView transitionWithView:captionText duration:UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.16
+                options:UIViewAnimationOptionTransitionCrossDissolve
+                animations:^{ captionText.text = line; } completion:nil];
+        }
+        CGSize size = [captionText sizeThatFits:CGSizeMake(safe.size.width * 0.85 - 36, CGFLOAT_MAX)];
+        CGFloat w = ceil(size.width) + 36, h = MIN(safe.size.height, ceil(size.height) + 20);
+        captionGlass.frame = CGRectMake(
+            MAX(CGRectGetMinX(safe), MIN(CGRectGetMaxX(safe)-w, x*game.bounds.size.width-w/2)),
+            MAX(CGRectGetMinY(safe), MIN(CGRectGetMaxY(safe)-h, y*game.bounds.size.height-h/2)), w, h);
+        captionGlass.layer.cornerRadius = MIN(28, h/2);
+        captionGlass.clipsToBounds = YES;
+        captionText.frame = CGRectInset(captionGlass.bounds, 18, 10);
+        return 1;
+    }
+#endif
+    return 0;
+}
 static NSUInteger NCLRLegacyUIKitDispatchDepth = 0;
 
 @protocol NCLRGamePointerLock
@@ -6671,6 +6738,7 @@ static void NCLRPauseGameServices(void) {
     atomic_store(&NCLRGameRunning, false);
     NCLRFinishGameBackground(NO);
     NCLRHardwareGameActive = NO;
+    clearCaption();
     [NCLRHardwareInput.shared refreshPointerLock];
     [NCLRHardwareInput.shared stop];
     [NCLRGyro.shared stop];

@@ -1,0 +1,101 @@
+diff --git a/abi/nclr-wire-contract.json b/abi/nclr-wire-contract.json
+index b8e97f0..6365b53 100644
+--- a/abi/nclr-wire-contract.json
++++ b/abi/nclr-wire-contract.json
+@@ -58,7 +58,7 @@
+     "crates/horizon-mod-api-gen/src/surface/wire_forms.rs": "c657e56ec23889c4d1ecdcfd4aa2dbcf7a3319d140cca2b4482787056c062ae6",
+     "crates/horizon-mod-api-gen/src/wire/append.rs": "699b60fbf2231b7a182f0ee27b6a17ac7a1854d07403e321ef5aad1c0423d2d0",
+     "crates/horizon-mod-api-gen/src/wire/borrowed.rs": "886d570ad909aad2e890d4d52c82147e63919aeda2a0e142ac7b29bc0578fcca",
+-    "crates/horizon-mod-api-gen/src/wire/calls.rs": "cd1b636bac6c4076f074ce235ea2ef68b60ade01afaf94c6485223e1b82e3b2c",
++    "crates/horizon-mod-api-gen/src/wire/calls.rs": "d73d769d9545f3e2a990d81203e523568955b04c3c33ea22a830a0975eb17d38",
+     "crates/horizon-mod-api-gen/src/wire/host.rs": "ac7c43cd1d43218bf610396c069a7850c2833fca1cf230bb98991192356151fb",
+     "abi/nclr-call-adapters.json": "30c293fb450132417cd35946ce98937b3b9ee9a18603da3611458741df71096e",
+     "crates/horizon-mod-wasm/src/calls.rs": "9cd315c892569e0cd09680169c0b218a558dd53ea77a7fa0795e4b3f641d090a",
+@@ -1456,7 +1456,7 @@
+     "crates/horizon-mod-vocab/src/host/client_render.rs": "4e7a1f273394ef142589b3286ef94700095528c4d8c56e291d9088975da67c21",
+     "crates/horizon-mod-vocab/src/host/client_text.rs": "aeca454244499160e58aa8ae02a2f23178ac490c71063b9446e36c2d94739ad2",
+     "crates/horizon-mod-vocab/src/host/client_view.rs": "cc5e618eb66508be7b68f98dd0bc10ff3aa34e233fb5e83adecb55143034bee4",
+-    "crates/horizon-mod-vocab/src/host/config.rs": "f49bfb5a9867b7afa9f1e7d18f15339c3bc1816a6a86bd5f40af94de67ac008a",
++    "crates/horizon-mod-vocab/src/host/config.rs": "678441cf4debe05e941fb3c42cbd453f7e68c38c66d409723c003fb2aa161501",
+     "crates/horizon-mod-vocab/src/host/data_maps.rs": "c201c051b1e7fac305248a461b6600b0d061e24d9714fdf40aa7e9450e502afa",
+     "crates/horizon-mod-vocab/src/host/diagnostics.rs": "87ffa5d9bc175e62bb9f7852c046f13e07342a62613ea8a8a5b228c15a28987f",
+     "crates/horizon-mod-vocab/src/host/displays.rs": "bee84c3189a807ee5a630517d6a5254cd5d1b2a373640ad1a92bfd360c1f12c7",
+@@ -1754,7 +1754,7 @@
+     "crates/horizon-mod-vocab/src/hooks/placement_input.rs": "064f21b385718ab146b588cec7354832302c08dd57c15c7979bfa3a77098b977",
+     "crates/horizon-mod-vocab/src/hooks/placement_target_input.rs": "7cc28ecabd237eba52fbabbdfeccabda9f8b0abb15755f9c599106215a5c60bb"
+   },
+-  "generated_host_sha256": "e69bfacf88b9009494bf05226088886695a061c8066c215103901a2eb5ff539e",
++  "generated_host_sha256": "63715fa1753d33f78d0b02fe963f0d41c180a41599c1d9dacc6e8209437ed860",
+   "imports": [
+     {
+       "id": 0,
+@@ -12225,6 +12225,11 @@
+       "id": 2093,
+       "owner": "ClientHost",
+       "method": "preview_placement_at"
++    },
++    {
++      "id": 2094,
++      "owner": "ClientHost",
++      "method": "native_caption"
+     }
+   ],
+   "exports": [
+diff --git a/crates/horizon-client/src/game/modding/native_data_import.rs b/crates/horizon-client/src/game/modding/native_data_import.rs
+index 1ce861b..c5dfb2c 100644
+--- a/crates/horizon-client/src/game/modding/native_data_import.rs
++++ b/crates/horizon-client/src/game/modding/native_data_import.rs
+@@ -3,6 +3,26 @@ use crate::game::Game;
+ use mod_api::DataFileImport;
+ 
+ impl Game<'_> {
++    pub(super) fn native_caption(&self, title: &str, subtitle: &str, x: f32, y: f32, scale: f32) -> bool {
++        #[cfg(not(target_os = "ios"))]
++        {
++            let _ = (title, subtitle, x, y, scale);
++            false
++        }
++        #[cfg(target_os = "ios")]
++        {
++            unsafe extern "C" {
++                fn nclr_caption(a: *const u8, na: usize, b: *const u8, nb: usize, x: f32, y: f32, scale: f32) -> i32;
++            }
++            if title.is_empty() || title.len() > 1024 || subtitle.len() > 1024
++                || !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y)
++                || !scale.is_finite() {
++                return false;
++            }
++            // UIKit copies both UTF-8 slices before returning.
++            unsafe { nclr_caption(title.as_ptr(), title.len(), subtitle.as_ptr(), subtitle.len(), x, y, scale.clamp(0.5, 1.6)) != 0 }
++        }
++    }
+     /// Asks the platform's file picker for files ending in `extensions` and copies the chosen
+     /// ones into mod `mod_id`'s `data_files()` root. See
+     /// [`mod_api::ClientHost::pick_data_files`].
+diff --git a/crates/horizon-mod-api-gen/src/wire/calls.rs b/crates/horizon-mod-api-gen/src/wire/calls.rs
+index 1c3e60c..29b0f22 100644
+--- a/crates/horizon-mod-api-gen/src/wire/calls.rs
++++ b/crates/horizon-mod-api-gen/src/wire/calls.rs
+@@ -1645,6 +1645,7 @@ pub(super) const APPENDED_IMPORTS: &[(&str, &str)] = &[
+     ("BackendMut", "mob_break_block"),
+     ("BackendMut", "mob_stop_breaking_block"),
+     ("ClientHost", "preview_placement_at"),
++    ("ClientHost", "native_caption"),
+ ];
+ 
+ // Upstream appends new host calls into the method list; NCLR's numeric wire contract
+diff --git a/crates/horizon-mod-vocab/src/host/config.rs b/crates/horizon-mod-vocab/src/host/config.rs
+index 34a83b6..ccf00a9 100644
+--- a/crates/horizon-mod-vocab/src/host/config.rs
++++ b/crates/horizon-mod-vocab/src/host/config.rs
+@@ -343,6 +343,10 @@ pub trait ConfigClientHost {
+     /// `Unavailable` clears it back to `Idle`.
+     #[access(ClientSetup)]
+     fn data_file_import(&self, mod_id: &str) -> DataFileImport;
++    /// Side: client. Refresh a short-lived, noninteractive caption every HUD frame.
++    /// Center coordinates are fractions of the game view. False requests HUD fallback.
++    #[access(WorldOnly)]
++    fn native_caption(&self, title: &str, subtitle: &str, x: f32, y: f32, scale: f32) -> bool;
+     /// Preview the held vanilla block on the current target using the supplied
+     /// hit and real player rotation. No world writes or inventory consumption.
+     #[access(WorldOnly)]
